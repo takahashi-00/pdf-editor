@@ -1,0 +1,970 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>PDF Editor</title>
+    
+    <!-- CDN: Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    
+    <!-- CDN: PDF Libraries -->
+    <script src="https://unpkg.com/pdf-lib/dist/pdf-lib.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+    
+    <!-- CDN: Fabric.js (v5) -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/fabric.js/5.3.1/fabric.min.js"></script>
+    
+    <!-- CDN: Lucide Icons -->
+    <script src="https://unpkg.com/lucide@latest"></script>
+
+    <style>
+        .custom-scrollbar::-webkit-scrollbar { width: 4px; height: 4px; }
+        .custom-scrollbar::-webkit-scrollbar-track { background: transparent; }
+        .custom-scrollbar::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 10px; }
+        .custom-scrollbar::-webkit-scrollbar-thumb:hover { background: #94a3b8; }
+        
+        input[type="range"]::-webkit-slider-thumb {
+            -webkit-appearance: none;
+            appearance: none;
+            width: 14px;
+            height: 14px;
+            background: #3b82f6;
+            cursor: pointer;
+            border-radius: 50%;
+            border: 2px solid white;
+            box-shadow: 0 1px 3px rgba(0,0,0,0.2);
+            transition: transform 0.1s;
+        }
+        input[type="range"]::-webkit-slider-thumb:hover {
+            transform: scale(1.1);
+        }
+        
+        canvas {
+            touch-action: none;
+            user-select: none;
+        }
+
+        .tool-btn.active {
+            background-color: #eff6ff; /* blue-50 */
+            color: #2563eb; /* blue-600 */
+            box-shadow: 0 1px 2px 0 rgba(0, 0, 0, 0.05);
+            border-color: #dbeafe; /* blue-100 */
+            transform: scale(1.05);
+        }
+        
+        /* Loading Overlay */
+        #loading-overlay {
+            display: none;
+        }
+        #loading-overlay.visible {
+            display: flex;
+        }
+    </style>
+</head>
+<body class="bg-slate-100 text-slate-900 font-sans h-screen flex flex-col md:flex-row overflow-hidden">
+
+    <!-- Sidebar -->
+    <aside class="w-full border-r bg-white p-4 md:w-72 flex flex-col h-full shadow-lg z-20">
+        <div class="mb-6 space-y-3">
+            <h2 class="text-lg font-bold flex items-center gap-2 text-slate-800 px-1">
+                <i data-lucide="layers" class="h-5 w-5 text-blue-600"></i>
+                ページ構成
+            </h2>
+            <div class="grid grid-cols-2 gap-2">
+                <button onclick="document.getElementById('fileInput').click()" class="flex items-center justify-center gap-2 rounded-xl bg-blue-600 py-3 text-xs font-bold text-white hover:bg-blue-700 transition-all shadow-md hover:shadow-lg active:scale-95">
+                    <i data-lucide="file-plus" class="w-4 h-4"></i> PDF追加
+                </button>
+                <button onclick="addBlankPage()" class="flex items-center justify-center gap-2 rounded-xl bg-slate-100 py-3 text-xs font-bold text-slate-600 hover:bg-slate-200 transition-all border border-slate-200 active:scale-95">
+                    <i data-lucide="file" class="w-4 h-4"></i> 白紙追加
+                </button>
+            </div>
+            <input type="file" id="fileInput" multiple accept=".pdf" class="hidden" onchange="handleFileUpload(event)">
+        </div>
+
+        <div id="pages-container" class="flex-1 overflow-y-auto pr-2 space-y-3 custom-scrollbar">
+            <!-- ページリストはJSで描画 -->
+        </div>
+
+        <button id="export-btn" onclick="exportPDF()" disabled class="mt-4 flex w-full items-center justify-center gap-2 rounded-xl bg-slate-800 py-3.5 font-bold text-white hover:bg-slate-900 disabled:opacity-50 disabled:cursor-not-allowed shadow-lg hover:shadow-xl active:scale-95 transition-all text-sm tracking-wide">
+            <i data-lucide="download" class="w-5 h-5"></i>
+            統合して保存
+        </button>
+    </aside>
+
+    <!-- Main Content -->
+    <main class="relative flex flex-1 flex-col overflow-hidden bg-slate-100">
+        
+        <!-- Toolbar -->
+        <div class="bg-white shadow-sm border-b border-slate-200 z-30">
+            <div class="flex items-center px-4 py-2 overflow-x-auto whitespace-nowrap min-h-[88px] custom-scrollbar">
+                
+                <!-- Basic Tools -->
+                <div class="flex gap-1 pr-4 border-r border-slate-100 mr-4">
+                    <button onclick="setTool('select')" id="btn-select" class="tool-btn active flex flex-col items-center justify-center p-2 rounded-xl transition-all duration-200 min-w-[60px] h-[60px] text-slate-500 hover:bg-slate-50 border border-transparent">
+                        <i data-lucide="mouse-pointer-2" class="w-5 h-5"></i>
+                        <span class="text-[9px] font-bold mt-1 tracking-wide">選択</span>
+                    </button>
+                </div>
+
+                <!-- Drawing Tools -->
+                <div class="flex gap-1 pr-4 border-r border-slate-100 mr-4">
+                    <button onclick="addShape('rect')" class="tool-btn flex flex-col items-center justify-center p-2 rounded-xl transition-all duration-200 min-w-[60px] h-[60px] text-slate-500 hover:bg-slate-50 border border-transparent">
+                        <i data-lucide="square" class="w-5 h-5"></i>
+                        <span class="text-[9px] font-bold mt-1 tracking-wide">塗りつぶし</span>
+                    </button>
+                    <button onclick="addShape('rect-outline')" class="tool-btn flex flex-col items-center justify-center p-2 rounded-xl transition-all duration-200 min-w-[60px] h-[60px] text-slate-500 hover:bg-slate-50 border border-transparent">
+                        <i data-lucide="rectangle-horizontal" class="w-5 h-5"></i>
+                        <span class="text-[9px] font-bold mt-1 tracking-wide">枠線</span>
+                    </button>
+                    <button onclick="addShape('arrow')" class="tool-btn flex flex-col items-center justify-center p-2 rounded-xl transition-all duration-200 min-w-[60px] h-[60px] text-slate-500 hover:bg-slate-50 border border-transparent">
+                        <i data-lucide="arrow-up-right" class="w-5 h-5"></i>
+                        <span class="text-[9px] font-bold mt-1 tracking-wide">矢印</span>
+                    </button>
+                    <button onclick="addShape('text')" class="tool-btn flex flex-col items-center justify-center p-2 rounded-xl transition-all duration-200 min-w-[60px] h-[60px] text-slate-500 hover:bg-slate-50 border border-transparent">
+                        <i data-lucide="type" class="w-5 h-5"></i>
+                        <span class="text-[9px] font-bold mt-1 tracking-wide">テキスト</span>
+                    </button>
+                </div>
+
+                <!-- Effects & Images -->
+                <div class="flex gap-1 pr-4 border-r border-slate-100 mr-4">
+                    <button onclick="addShape('mosaic')" class="tool-btn flex flex-col items-center justify-center p-2 rounded-xl transition-all duration-200 min-w-[60px] h-[60px] text-blue-600 bg-blue-50/50 hover:bg-blue-100 border border-transparent">
+                        <i data-lucide="grid" class="w-5 h-5"></i>
+                        <span class="text-[9px] font-bold mt-1 tracking-wide">モザイク</span>
+                    </button>
+                    <button onclick="document.getElementById('imageInput').click()" class="tool-btn flex flex-col items-center justify-center p-2 rounded-xl transition-all duration-200 min-w-[60px] h-[60px] text-slate-500 hover:bg-slate-50 border border-transparent">
+                        <i data-lucide="image" class="w-5 h-5"></i>
+                        <span class="text-[9px] font-bold mt-1 tracking-wide">画像挿入</span>
+                    </button>
+                    <input type="file" id="imageInput" accept="image/*" multiple class="hidden" onchange="handleImageUpload(event)">
+                </div>
+
+                <!-- Layer Controls (Visible when active) -->
+                <div id="layer-controls" class="flex gap-1 pr-4 border-r border-slate-100 mr-4 hidden">
+                    <button onclick="moveLayer('front')" title="最前面" class="tool-btn flex flex-col items-center justify-center p-2 rounded-xl transition-all duration-200 min-w-[60px] h-[60px] text-slate-500 hover:bg-slate-50 border border-transparent">
+                        <i data-lucide="bring-to-front" class="w-5 h-5"></i>
+                        <span class="text-[9px] font-bold mt-1 tracking-wide">最前面</span>
+                    </button>
+                    <button onclick="moveLayer('forward')" title="前面" class="tool-btn flex flex-col items-center justify-center p-2 rounded-xl transition-all duration-200 min-w-[60px] h-[60px] text-slate-500 hover:bg-slate-50 border border-transparent">
+                        <i data-lucide="arrow-up" class="w-5 h-5"></i>
+                        <span class="text-[9px] font-bold mt-1 tracking-wide">前面</span>
+                    </button>
+                    <button onclick="moveLayer('backward')" title="背面" class="tool-btn flex flex-col items-center justify-center p-2 rounded-xl transition-all duration-200 min-w-[60px] h-[60px] text-slate-500 hover:bg-slate-50 border border-transparent">
+                        <i data-lucide="arrow-down" class="w-5 h-5"></i>
+                        <span class="text-[9px] font-bold mt-1 tracking-wide">背面</span>
+                    </button>
+                    <button onclick="moveLayer('back')" title="最背面" class="tool-btn flex flex-col items-center justify-center p-2 rounded-xl transition-all duration-200 min-w-[60px] h-[60px] text-slate-500 hover:bg-slate-50 border border-transparent">
+                        <i data-lucide="send-to-back" class="w-5 h-5"></i>
+                        <span class="text-[9px] font-bold mt-1 tracking-wide">最背面</span>
+                    </button>
+                </div>
+
+                <!-- Delete -->
+                <div id="delete-control" class="flex ml-auto pl-4 border-l border-slate-100 hidden">
+                    <button onclick="deleteActiveObject()" class="tool-btn flex flex-col items-center justify-center p-2 rounded-xl transition-all duration-200 min-w-[60px] h-[60px] text-red-500 hover:bg-red-50 border border-transparent">
+                        <i data-lucide="eraser" class="w-5 h-5"></i>
+                        <span class="text-[9px] font-bold mt-1 tracking-wide">削除</span>
+                    </button>
+                </div>
+            </div>
+
+            <!-- Property Bar -->
+            <div id="property-bar" class="flex flex-col md:flex-row items-center gap-4 px-6 py-2.5 bg-slate-50/90 backdrop-blur-sm border-b border-slate-200 text-sm overflow-x-auto h-[50px] hidden">
+                
+                <!-- Colors -->
+                <div class="flex items-center gap-3">
+                    <div id="color-palette" class="flex gap-2 items-center bg-white p-1 rounded-full border border-slate-200 shadow-sm">
+                        <!-- Colors generated by JS -->
+                    </div>
+                    <div class="w-px h-3 bg-slate-200 mx-1"></div>
+                    <div class="relative w-5 h-5">
+                        <button class="w-5 h-5 rounded-full bg-gradient-to-br from-pink-500 via-red-500 to-yellow-500 flex items-center justify-center shadow-sm hover:opacity-90">
+                            <i data-lucide="pipette" class="w-3 h-3 text-white"></i>
+                        </button>
+                        <input type="color" id="color-picker" onchange="updateProperty('color', this.value)" class="absolute inset-0 opacity-0 cursor-pointer">
+                    </div>
+                </div>
+
+                <div class="hidden md:block w-px h-5 bg-slate-300/50"></div>
+
+                <!-- Size -->
+                <div class="flex items-center gap-3 bg-white px-3 py-1 rounded-full border border-slate-200 shadow-sm">
+                    <i data-lucide="sliders" class="w-3 h-3 text-slate-400"></i>
+                    <span class="text-[10px] font-bold text-slate-500 whitespace-nowrap">サイズ</span>
+                    <input type="range" id="size-slider" min="1" max="100" value="5" oninput="updateProperty('size', this.value)" class="w-20 h-1.5 accent-blue-600 bg-slate-200 rounded-lg cursor-pointer">
+                    <span id="size-display" class="text-[10px] font-mono w-6 text-right">5</span>
+                </div>
+
+                <!-- Opacity -->
+                <div class="flex items-center gap-3 bg-white px-3 py-1 rounded-full border border-slate-200 shadow-sm">
+                    <div class="w-3 h-3 rounded border border-slate-400 bg-slate-200"></div>
+                    <span class="text-[10px] font-bold text-slate-500 whitespace-nowrap">透明度</span>
+                    <input type="range" id="opacity-slider" min="0.1" max="1" step="0.05" value="1" oninput="updateProperty('opacity', this.value)" class="w-20 h-1.5 accent-blue-600 bg-slate-200 rounded-lg cursor-pointer">
+                    <span id="opacity-display" class="text-[10px] font-mono w-8 text-right">100%</span>
+                </div>
+
+                <div class="flex-1"></div>
+
+                <!-- Zoom -->
+                <div class="flex items-center gap-1 bg-white rounded-lg border border-slate-200 shadow-sm p-1 ml-auto">
+                    <button onclick="updateZoom(-0.1)" class="p-1 hover:bg-slate-50 rounded-md text-slate-500"><i data-lucide="zoom-out" class="w-3 h-3"></i></button>
+                    <span id="zoom-display" class="text-[10px] font-mono w-8 text-center font-bold text-slate-600">100%</span>
+                    <button onclick="updateZoom(0.1)" class="p-1 hover:bg-slate-50 rounded-md text-slate-500"><i data-lucide="zoom-in" class="w-3 h-3"></i></button>
+                    <div class="w-px h-3 bg-slate-200 mx-1"></div>
+                    <button onclick="fitZoom()" class="p-1 hover:bg-slate-50 rounded-md text-slate-500" title="フィット"><i data-lucide="maximize" class="w-3 h-3"></i></button>
+                </div>
+            </div>
+        </div>
+
+        <!-- Canvas Area -->
+        <div id="workspace" class="canvas-container flex-1 overflow-hidden relative flex flex-col items-center justify-center bg-slate-200/50" style="background-image: radial-gradient(#cbd5e1 1.5px, transparent 1.5px); background-size: 24px 24px;">
+            <div id="canvas-wrapper" class="transition-all duration-200 ease-out origin-center opacity-0 scale-95 shadow-2xl">
+                <canvas id="c"></canvas>
+            </div>
+
+            <!-- Empty State -->
+            <div id="empty-state" class="absolute inset-0 flex flex-col items-center justify-center text-slate-400 pointer-events-none">
+                <div class="bg-white/80 backdrop-blur-sm p-12 rounded-[2.5rem] shadow-xl border border-white/50 flex flex-col items-center max-w-md text-center">
+                    <div class="bg-blue-50 p-4 rounded-full mb-4">
+                        <i data-lucide="file-plus" class="w-12 h-12 text-blue-500"></i>
+                    </div>
+                    <h3 class="text-xl font-bold text-slate-700 mb-2">ファイルを選択してください</h3>
+                    <p class="text-sm text-slate-500 leading-relaxed">
+                        左のメニューからPDFを追加するか、<br>
+                        白紙ページを作成してください。
+                    </p>
+                </div>
+            </div>
+
+            <!-- Loading Spinner -->
+            <div id="loading-overlay" class="absolute inset-0 flex-col items-center justify-center bg-white/60 backdrop-blur-sm z-50 animate-in fade-in">
+                <i data-lucide="loader-2" class="animate-spin text-blue-600 h-12 w-12 mb-4"></i>
+                <span class="font-bold text-slate-600 tracking-widest text-sm">PROCESSING...</span>
+            </div>
+        </div>
+    </main>
+
+    <script>
+        // --- Constants & Config ---
+        const PRESET_COLORS = ['#ef4444', '#3b82f6', '#22c55e', '#000000', '#ffffff', '#eab308', '#64748b'];
+        
+        // --- State ---
+        let pages = [];
+        let currentIndex = -1;
+        let fabricCanvas = null;
+        let properties = { color: '#ef4444', opacity: 1, size: 5 };
+        let zoomLevel = 1;
+        let isUpdating = false;
+
+        // --- Initialization ---
+        window.addEventListener('DOMContentLoaded', () => {
+            // PDF.js worker setup
+            pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+            
+            // Icons
+            lucide.createIcons();
+            
+            // Color Palette
+            const paletteEl = document.getElementById('color-palette');
+            PRESET_COLORS.forEach(c => {
+                const btn = document.createElement('button');
+                btn.className = `w-5 h-5 rounded-full transition-transform hover:scale-110 focus:outline-none border border-slate-200`;
+                btn.style.backgroundColor = c;
+                btn.onclick = () => updateProperty('color', c);
+                paletteEl.appendChild(btn);
+            });
+
+            // Canvas Init
+            fabricCanvas = new fabric.Canvas('c', {
+                preserveObjectStacking: true,
+                uniformScaling: false,
+                selection: true,
+                backgroundColor: '#ffffff'
+            });
+
+            // Event Listeners
+            setupCanvasEvents();
+            setupWorkspaceEvents();
+        });
+
+        // --- Canvas Events ---
+        function setupCanvasEvents() {
+            const c = fabricCanvas;
+            
+            const handleSave = () => saveCurrentState();
+            const handleSelection = (e) => {
+                const sel = e.selected ? e.selected[0] : null;
+                if(sel) syncProperties(sel);
+                updateToolbarVisibility();
+            };
+
+            const handleMosaicUpdate = (e) => {
+                const t = e.target;
+                if (t && t.isMosaic) updateMosaicContent(t);
+                saveCurrentState();
+            };
+
+            const handleAdded = (e) => {
+                if (e.target && e.target.isMosaic) {
+                    setTimeout(() => updateMosaicContent(e.target), 50);
+                }
+                saveCurrentState();
+            };
+
+            c.on('object:added', handleAdded);
+            c.on('object:modified', handleMosaicUpdate);
+            c.on('object:removed', handleSave);
+            c.on('text:editing:exited', handleSave);
+            c.on('selection:created', handleSelection);
+            c.on('selection:updated', handleSelection);
+            c.on('selection:cleared', updateToolbarVisibility);
+
+            // Scroll Fix for Text Editing
+            c.on('text:editing:entered', () => {
+                const x = window.scrollX;
+                const y = window.scrollY;
+                if (c.hiddenTextarea) {
+                    c.hiddenTextarea.style.position = 'fixed';
+                    c.hiddenTextarea.style.top = '0px';
+                    c.hiddenTextarea.style.left = '-9999px';
+                    c.hiddenTextarea.style.opacity = '0';
+                }
+                setTimeout(() => window.scrollTo(x, y), 0);
+            });
+        }
+
+        function setupWorkspaceEvents() {
+            const ws = document.getElementById('workspace');
+            ws.addEventListener('wheel', (e) => {
+                if(e.target.closest('.canvas-container')) {
+                    e.preventDefault();
+                    updateZoom(e.deltaY * -0.001);
+                }
+            }, { passive: false });
+        }
+
+        // --- Logic: State Management ---
+        function saveCurrentState() {
+            if (!fabricCanvas || currentIndex === -1 || isUpdating) return;
+            const pageId = pages[currentIndex].id;
+            
+            const json = fabricCanvas.toJSON(['id', 'isMosaic', 'mosaicSize', 'selectable', 'evented', 'strokeUniform', 'lockUniScaling']);
+            // remove overlays from save data
+            json.objects = json.objects.filter(o => !o.id || !o.id.startsWith('mosaic_overlay_'));
+
+            pages[currentIndex].fabricData = json;
+        }
+
+        function syncProperties(obj) {
+            if (!obj) return;
+            let currentSize = 5;
+            if (obj.isMosaic) currentSize = obj.mosaicSize || 20;
+            else if (obj.type === 'i-text') currentSize = Math.round((obj.fontSize || 40) / 4);
+            else if (obj.strokeWidth) currentSize = obj.strokeWidth;
+
+            const color = obj.fill === 'transparent' ? obj.stroke : (typeof obj.fill === 'string' ? obj.fill : properties.color);
+            
+            properties = {
+                color: color || properties.color,
+                opacity: obj.opacity || 1,
+                size: currentSize
+            };
+            updatePropertyUI();
+        }
+
+        // --- Logic: Mosaic ---
+        const mosaicOverlayIdOf = (rect) => `mosaic_overlay_${rect.id || rect.uid || 'tmp'}`;
+
+        function makeClipFromRect(rect) {
+            return new fabric.Rect({
+                left: rect.left,
+                top: rect.top,
+                originX: rect.originX,
+                originY: rect.originY,
+                width: rect.getScaledWidth(),
+                height: rect.getScaledHeight(),
+                angle: rect.angle,
+                absolutePositioned: true,
+            });
+        }
+
+        function updateMosaicContent(rect) {
+            if (!fabricCanvas || !rect || !rect.isMosaic) return;
+            const c = fabricCanvas;
+            const bg = c.backgroundImage;
+            if (!bg) return;
+
+            const id = mosaicOverlayIdOf(rect);
+            const existing = c.getObjects().find(o => o.id === id);
+            const blocksize = Math.max(1, parseInt(rect.mosaicSize || 20, 10));
+
+            if (existing) {
+                existing.set({ clipPath: makeClipFromRect(rect) });
+                if (existing.filters[0]) {
+                    existing.filters[0].blocksize = blocksize;
+                    existing.applyFilters();
+                }
+                c.requestRenderAll();
+            } else {
+                bg.clone((cloned) => {
+                    cloned.set({
+                        id: id,
+                        selectable: false, evented: false, excludeFromExport: true, opacity: 1
+                    });
+                    cloned.filters = [new fabric.Image.filters.Pixelate({ blocksize })];
+                    cloned.applyFilters();
+                    cloned.clipPath = makeClipFromRect(rect);
+                    c.add(cloned);
+                    c.sendToBack(cloned);
+                    c.bringToFront(rect);
+                    c.requestRenderAll();
+                });
+            }
+        }
+
+        async function rebuildAllMosaics(canvas) {
+            if (!canvas) return;
+            // Clean old overlays
+            const overlays = canvas.getObjects().filter(o => o.id && o.id.startsWith('mosaic_overlay_'));
+            overlays.forEach(o => canvas.remove(o));
+            
+            // Rebuild
+            const mosaicRects = canvas.getObjects().filter(o => o.isMosaic);
+            for (const rect of mosaicRects) {
+                updateMosaicContent(rect);
+            }
+        }
+
+        // --- Logic: Page Handling ---
+        function renderPagesList() {
+            const container = document.getElementById('pages-container');
+            container.innerHTML = '';
+            
+            pages.forEach((page, idx) => {
+                const div = document.createElement('div');
+                div.className = `group relative flex gap-3 rounded-xl border-2 p-2 cursor-pointer transition-all ${currentIndex === idx ? 'border-blue-500 bg-blue-50/50 shadow-md ring-2 ring-blue-100' : 'border-transparent bg-slate-50 hover:bg-slate-100'}`;
+                div.onclick = () => loadPage(idx);
+
+                div.innerHTML = `
+                    <div class="flex flex-col items-center justify-between py-1 text-slate-400 w-6">
+                        <span class="text-xs font-bold text-slate-500">${idx + 1}</span>
+                        <div class="flex flex-col gap-1 mt-2">
+                            <button onclick="movePage(event, ${idx}, -1)" ${idx === 0 ? 'disabled' : ''} class="p-0.5 hover:bg-slate-200 rounded disabled:opacity-30"><i data-lucide="chevron-up" class="w-3 h-3"></i></button>
+                            <button onclick="movePage(event, ${idx}, 1)" ${idx === pages.length - 1 ? 'disabled' : ''} class="p-0.5 hover:bg-slate-200 rounded disabled:opacity-30"><i data-lucide="chevron-down" class="w-3 h-3"></i></button>
+                        </div>
+                    </div>
+                    <div class="relative flex-1 bg-white rounded-lg shadow-sm overflow-hidden aspect-[210/297] border border-slate-100">
+                        <img src="${page.thumb}" class="h-full w-full object-contain" style="transform: rotate(${page.rotation}deg)">
+                    </div>
+                    <div class="flex flex-col gap-1.5 justify-center absolute right-1.5 top-1.5 bottom-1.5 opacity-0 group-hover:opacity-100 transition-all translate-x-2 group-hover:translate-x-0">
+                        <button onclick="rotatePage(event, ${idx})" class="p-1.5 bg-white border rounded shadow-sm hover:text-blue-600 transition-all"><i data-lucide="rotate-cw" class="w-3 h-3"></i></button>
+                        <button onclick="deletePage(event, ${idx})" class="p-1.5 bg-white border rounded shadow-sm hover:text-red-600 transition-all"><i data-lucide="trash-2" class="w-3 h-3"></i></button>
+                    </div>
+                `;
+                container.appendChild(div);
+            });
+            lucide.createIcons();
+            
+            // UI Update
+            document.getElementById('empty-state').style.display = pages.length ? 'none' : 'flex';
+            document.getElementById('canvas-wrapper').classList.toggle('opacity-0', pages.length === 0);
+            document.getElementById('canvas-wrapper').classList.toggle('opacity-100', pages.length > 0);
+            document.getElementById('export-btn').disabled = pages.length === 0;
+            updateToolbarVisibility();
+        }
+
+        function loadPage(idx) {
+            if(currentIndex !== -1) saveCurrentState();
+            currentIndex = idx;
+            renderPagesList(); // Update active style
+            
+            const page = pages[idx];
+            isUpdating = true;
+            
+            const isRotated = page.rotation % 180 !== 0;
+            const w = isRotated ? page.height : page.width;
+            const h = isRotated ? page.width : page.height;
+            
+            fabricCanvas.setDimensions({ width: w, height: h });
+            fabricCanvas.clear();
+            
+            const finishLoad = () => {
+                isUpdating = false;
+                fitZoom();
+            };
+
+            if (page.fabricData) {
+                fabricCanvas.loadFromJSON(page.fabricData, async () => {
+                    if (page.thumb) {
+                        fabric.Image.fromURL(page.thumb, (img) => {
+                            img.set({
+                                originX: 'center', originY: 'center',
+                                left: w / 2, top: h / 2,
+                                angle: page.rotation,
+                                selectable: false, evented: false
+                            });
+                            img.scale(Math.max(w / (isRotated ? img.height : img.width), h / (isRotated ? img.width : img.height)));
+                            fabricCanvas.setBackgroundImage(img, () => {
+                                rebuildAllMosaics(fabricCanvas).then(() => {
+                                    fabricCanvas.requestRenderAll();
+                                    finishLoad();
+                                });
+                            });
+                        });
+                    } else {
+                        finishLoad();
+                    }
+                });
+            } else if (page.thumb) {
+                fabric.Image.fromURL(page.thumb, (img) => {
+                    img.set({
+                        originX: 'center', originY: 'center',
+                        left: w / 2, top: h / 2,
+                        angle: page.rotation,
+                        selectable: false, evented: false
+                    });
+                    img.scale(Math.max(w / (isRotated ? img.height : img.width), h / (isRotated ? img.width : img.height)));
+                    fabricCanvas.setBackgroundImage(img, () => {
+                        fabricCanvas.requestRenderAll();
+                        finishLoad();
+                    });
+                });
+            } else {
+                fabricCanvas.backgroundColor = '#ffffff';
+                fabricCanvas.requestRenderAll();
+                finishLoad();
+            }
+        }
+
+        async function handleFileUpload(e) {
+            const files = e.target.files;
+            if (!files.length) return;
+            setLoading(true);
+            
+            try {
+                const newPages = [];
+                for (let i = 0; i < files.length; i++) {
+                    const file = files[i];
+                    const buffer = await file.arrayBuffer();
+                    const pdf = await pdfjsLib.getDocument(buffer.slice(0)).promise;
+                    
+                    for (let j = 1; j <= pdf.numPages; j++) {
+                        const page = await pdf.getPage(j);
+                        const viewport = page.getViewport({ scale: 2.0 });
+                        const canvas = document.createElement('canvas');
+                        const ctx = canvas.getContext('2d');
+                        canvas.height = viewport.height;
+                        canvas.width = viewport.width;
+                        
+                        await page.render({ canvasContext: ctx, viewport }).promise;
+                        
+                        newPages.push({
+                            id: Math.random().toString(36).substr(2, 9),
+                            pdfBytes: buffer,
+                            pageNum: j,
+                            thumb: canvas.toDataURL('image/png'),
+                            fabricData: null,
+                            width: viewport.width,
+                            height: viewport.height,
+                            rotation: 0
+                        });
+                    }
+                }
+                
+                pages = [...pages, ...newPages];
+                if (currentIndex === -1) loadPage(0);
+                else renderPagesList();
+                
+            } catch(err) {
+                alert("PDF読み込みエラー: " + err.message);
+            } finally {
+                setLoading(false);
+                e.target.value = '';
+            }
+        }
+
+        function addBlankPage() {
+            const w = 1240, h = 1754; // A4
+            const canvas = document.createElement('canvas');
+            canvas.width = w; canvas.height = h;
+            const ctx = canvas.getContext('2d');
+            ctx.fillStyle = 'white';
+            ctx.fillRect(0,0,w,h);
+            
+            pages.push({
+                id: Math.random().toString(36).substr(2, 9),
+                pdfBytes: null,
+                pageNum: 0,
+                thumb: canvas.toDataURL('image/png'),
+                fabricData: null,
+                width: w, height: h, rotation: 0
+            });
+            
+            if (currentIndex === -1) loadPage(0);
+            else renderPagesList();
+        }
+
+        // --- Tools ---
+        function setTool(t) {
+            tool = t;
+            // Update UI
+            document.querySelectorAll('.tool-btn').forEach(b => b.classList.remove('active'));
+            if(t === 'select') document.getElementById('btn-select').classList.add('active');
+        }
+
+        function addShape(type) {
+            if (!fabricCanvas || currentIndex === -1) return;
+            const c = fabricCanvas;
+            const center = c.getVpCenter();
+            let obj;
+            const common = { 
+                left: center.x, top: center.y, originX: 'center', originY: 'center', 
+                opacity: properties.opacity, lockUniScaling: false 
+            };
+
+            if (type === 'rect') obj = new fabric.Rect({ ...common, fill: properties.color, width: 200, height: 200, strokeUniform: true });
+            else if (type === 'rect-outline') obj = new fabric.Rect({ ...common, fill: 'transparent', stroke: properties.color, strokeWidth: properties.size, width: 200, height: 200, strokeUniform: true });
+            else if (type === 'arrow') obj = new fabric.Path('M 0 0 L 200 200 M 160 185 L 200 200 L 185 160', { ...common, stroke: properties.color, strokeWidth: properties.size, fill: 'transparent', strokeUniform: true });
+            else if (type === 'text') obj = new fabric.IText('テキスト', { ...common, fill: properties.color, fontSize: properties.size * 4 });
+            else if (type === 'mosaic') {
+                obj = new fabric.Rect({ 
+                    ...common, width: 200, height: 120, isMosaic: true, 
+                    mosaicSize: properties.size, fill: 'transparent', 
+                    stroke: '#3b82f6', strokeDashArray: [6, 4], strokeWidth: 2, strokeUniform: true 
+                });
+            }
+
+            if (obj) {
+                c.add(obj);
+                c.setActiveObject(obj);
+                c.renderAll();
+                if(type === 'mosaic') setTimeout(() => updateMosaicContent(obj), 50);
+                saveCurrentState();
+                setTool('select');
+            }
+        }
+
+        function handleImageUpload(e) {
+            if (!fabricCanvas || currentIndex === -1) return;
+            const files = e.target.files;
+            if(!files.length) return;
+            
+            Array.from(files).forEach((file, i) => {
+                const reader = new FileReader();
+                reader.onload = (f) => {
+                    fabric.Image.fromURL(f.target.result, (img) => {
+                        const c = fabricCanvas;
+                        const scale = Math.min((c.width * 0.4) / img.width, (c.height * 0.4) / img.height, 1);
+                        img.scale(scale);
+                        const center = c.getVpCenter();
+                        img.set({
+                            left: center.x + (i * 20), top: center.y + (i * 20),
+                            originX: 'center', originY: 'center',
+                            cornerColor: '#3b82f6', cornerStyle: 'circle', borderColor: '#3b82f6',
+                            transparentCorners: false, lockUniScaling: true
+                        });
+                        c.add(img);
+                        if(i === files.length - 1) {
+                            c.setActiveObject(img);
+                            c.requestRenderAll();
+                            saveCurrentState();
+                        }
+                    });
+                };
+                reader.readAsDataURL(file);
+            });
+            e.target.value = '';
+        }
+
+        // --- Property Updates ---
+        function updateProperty(key, value) {
+            properties[key] = value;
+            if(key === 'size') document.getElementById('size-display').innerText = value;
+            if(key === 'opacity') document.getElementById('opacity-display').innerText = Math.round(value * 100) + '%';
+            if(key === 'color') {
+                document.getElementById('color-picker').parentElement.querySelector('button').style.backgroundColor = value;
+            }
+
+            const active = fabricCanvas?.getActiveObject();
+            if (!active) return;
+            
+            const list = active.type === 'activeSelection' ? active.getObjects() : [active];
+            list.forEach(obj => {
+                if (key === 'color') {
+                    if (obj.fill !== 'transparent' && !obj.isMosaic && obj.type !== 'image') obj.set('fill', value);
+                    if (obj.stroke && obj.stroke !== 'transparent') obj.set('stroke', value);
+                    if (obj.type === 'i-text') obj.set('fill', value);
+                } else if (key === 'opacity') {
+                    obj.set('opacity', parseFloat(value));
+                } else if (key === 'size') {
+                    const v = parseInt(value);
+                    if (obj.isMosaic) {
+                        obj.set('mosaicSize', v);
+                        updateMosaicContent(obj);
+                    } else if (obj.type === 'i-text') {
+                        obj.set('fontSize', v * 4);
+                    } else if (obj.stroke) {
+                        obj.set('strokeWidth', v);
+                    }
+                }
+            });
+            fabricCanvas.requestRenderAll();
+            saveCurrentState();
+        }
+
+        // --- Helpers ---
+        function moveLayer(dir) {
+            const active = fabricCanvas?.getActiveObject();
+            if (!active) return;
+            if(dir === 'front') fabricCanvas.bringToFront(active);
+            else if(dir === 'back') fabricCanvas.sendToBack(active);
+            else if(dir === 'forward') fabricCanvas.bringForward(active);
+            else if(dir === 'backward') fabricCanvas.sendBackwards(active);
+            fabricCanvas.requestRenderAll();
+            saveCurrentState();
+        }
+
+        function deleteActiveObject() {
+            const active = fabricCanvas?.getActiveObject();
+            if (!active) return;
+            if (active.type === 'activeSelection') {
+                active.forEachObject(o => fabricCanvas.remove(o));
+                fabricCanvas.discardActiveObject();
+            } else {
+                fabricCanvas.remove(active);
+            }
+            fabricCanvas.requestRenderAll();
+            saveCurrentState();
+        }
+
+        function updateZoom(delta) {
+            if(!fabricCanvas) return;
+            zoomLevel = Math.min(Math.max(0.1, zoomLevel + delta), 5);
+            document.getElementById('zoom-display').innerText = Math.round(zoomLevel * 100) + '%';
+            document.getElementById('canvas-wrapper').style.transform = `scale(${zoomLevel})`;
+        }
+
+        function fitZoom() {
+            if (!fabricCanvas || currentIndex === -1) return;
+            const w = fabricCanvas.width;
+            const h = fabricCanvas.height;
+            const ws = document.getElementById('workspace');
+            const cw = ws.clientWidth - 60;
+            const ch = ws.clientHeight - 60;
+            const scale = Math.min(cw / w, ch / h, 0.9);
+            zoomLevel = Number.isFinite(scale) && scale > 0 ? scale : 0.5;
+            updateZoom(0);
+        }
+
+        function movePage(e, idx, dir) {
+            e.stopPropagation();
+            saveCurrentState();
+            const to = idx + dir;
+            if (to < 0 || to >= pages.length) return;
+            
+            const item = pages.splice(idx, 1)[0];
+            pages.splice(to, 0, item);
+            
+            if (currentIndex === idx) currentIndex = to;
+            else if (currentIndex === to) currentIndex = idx;
+            
+            renderPagesList();
+        }
+
+        function rotatePage(e, idx) {
+            e.stopPropagation();
+            pages[idx].rotation = (pages[idx].rotation + 90) % 360;
+            if (currentIndex === idx) loadPage(idx);
+            else renderPagesList();
+        }
+
+        function deletePage(e, idx) {
+            e.stopPropagation();
+            pages.splice(idx, 1);
+            if (currentIndex >= pages.length) currentIndex = pages.length - 1;
+            if (currentIndex === -1 && pages.length > 0) currentIndex = 0;
+            
+            if (pages.length === 0) {
+                currentIndex = -1;
+                fabricCanvas.clear();
+            } else {
+                loadPage(currentIndex);
+            }
+            renderPagesList();
+        }
+
+        function updateToolbarVisibility() {
+            const active = fabricCanvas?.getActiveObject();
+            const show = currentIndex !== -1;
+            
+            const layerBtns = document.getElementById('layer-controls');
+            const deleteBtn = document.getElementById('delete-control');
+            const propBar = document.getElementById('property-bar');
+            
+            if(active) {
+                layerBtns.classList.remove('hidden');
+                deleteBtn.classList.remove('hidden');
+            } else {
+                layerBtns.classList.add('hidden');
+                deleteBtn.classList.add('hidden');
+            }
+            
+            if(show) propBar.classList.remove('hidden');
+            else propBar.classList.add('hidden');
+        }
+
+        function updatePropertyUI() {
+            document.getElementById('size-slider').value = properties.size;
+            document.getElementById('size-display').innerText = properties.size;
+            document.getElementById('opacity-slider').value = properties.opacity;
+            document.getElementById('opacity-display').innerText = Math.round(properties.opacity * 100) + '%';
+            document.getElementById('color-picker').value = properties.color;
+            document.getElementById('color-picker').parentElement.querySelector('button').style.backgroundColor = properties.color;
+        }
+
+        function setLoading(bool) {
+            const el = document.getElementById('loading-overlay');
+            if(bool) el.classList.add('visible');
+            else el.classList.remove('visible');
+        }
+
+        // --- Export ---
+        async function exportPDF() {
+            if (!pages.length) return;
+            setLoading(true);
+            try {
+                const { PDFDocument, degrees } = PDFLib;
+                const mergedPdf = await PDFDocument.create();
+                const pdfCache = new Map();
+
+                for (const pageData of pages) {
+                    let pdfPage;
+                    if (pageData.pdfBytes) {
+                        let src = pdfCache.get(pageData.pdfBytes) || await PDFDocument.load(pageData.pdfBytes);
+                        pdfCache.set(pageData.pdfBytes, src);
+                        const [copied] = await mergedPdf.copyPages(src, [pageData.pageNum - 1]);
+                        pdfPage = mergedPdf.addPage(copied);
+                    } else {
+                        pdfPage = mergedPdf.addPage([pageData.width, pageData.height]);
+                    }
+
+                    const currentRot = pdfPage.getRotation().angle;
+                    pdfPage.setRotation(degrees(currentRot + pageData.rotation));
+                    
+                    const isRotated = pageData.rotation % 180 !== 0;
+                    const { width: pW, height: pH } = pdfPage.getSize();
+                    
+                    // Create overlay
+                    const c = document.createElement('canvas');
+                    c.width = isRotated ? pageData.height : pageData.width;
+                    c.height = isRotated ? pageData.width : pageData.height;
+                    
+                    const staticF = new fabric.StaticCanvas(c, { enableRetinaScaling: false });
+                    
+                    // Load Background
+                    if (pageData.thumb) {
+                        await new Promise(res => {
+                            fabric.Image.fromURL(pageData.thumb, (img) => {
+                                img.set({
+                                    originX: 'center', originY: 'center',
+                                    left: c.width / 2, top: c.height / 2,
+                                    angle: pageData.rotation
+                                });
+                                img.scale(Math.max(c.width / (isRotated ? img.height : img.width), c.height / (isRotated ? img.width : img.height)));
+                                staticF.setBackgroundImage(img, res);
+                            });
+                        });
+                    }
+
+                    // Load Objects
+                    if (pageData.fabricData) {
+                        await new Promise(res => {
+                            staticF.loadFromJSON(pageData.fabricData, async () => {
+                                // Rebuild Mosaics on StaticCanvas
+                                const objects = staticF.getObjects();
+                                const bg = staticF.backgroundImage;
+                                
+                                for (const obj of objects) {
+                                    if (obj.isMosaic && bg) {
+                                        obj.set({ stroke: 'transparent' });
+                                        // Capture Mosaic Area
+                                        const rect = obj.getBoundingRect(true);
+                                        staticF.renderAll(); // Ensure BG is rendered
+                                        const dataUrl = staticF.toDataURL({
+                                            left: rect.left, top: rect.top, width: rect.width, height: rect.height,
+                                            format: 'png', multiplier: 1, enableRetinaScaling: false
+                                        });
+                                        
+                                        await new Promise(r => {
+                                            const img = new Image();
+                                            img.src = dataUrl;
+                                            img.onload = () => {
+                                                // Apply Pixelate Logic manually
+                                                const bs = obj.mosaicSize || 20;
+                                                const tc = document.createElement('canvas');
+                                                const tctx = tc.getContext('2d');
+                                                const sw = Math.max(1, Math.floor(rect.width / bs));
+                                                const sh = Math.max(1, Math.floor(rect.height / bs));
+                                                tc.width = sw; tc.height = sh;
+                                                tctx.drawImage(img, 0, 0, sw, sh);
+                                                
+                                                const fc = document.createElement('canvas');
+                                                fc.width = rect.width; fc.height = rect.height;
+                                                const fctx = fc.getContext('2d');
+                                                fctx.imageSmoothingEnabled = false;
+                                                fctx.drawImage(tc, 0, 0, sw, sh, 0, 0, rect.width, rect.height);
+                                                
+                                                obj.setElement(fc);
+                                                r();
+                                            }
+                                        });
+                                    }
+                                }
+                                staticF.renderAll();
+                                res();
+                            });
+                        });
+                    }
+                    
+                    // Remove BG before export (to avoid double bg)
+                    staticF.backgroundImage = null;
+                    staticF.renderAll();
+                    
+                    const pngData = c.toDataURL('image/png');
+                    if(pngData !== 'data:,') {
+                        const imgEmbed = await mergedPdf.embedPng(pngData);
+                        const rot = pageData.rotation % 360;
+                        let x = 0, y = 0;
+                        if (rot === 90) x = pW;
+                        else if (rot === 180) { x = pW; y = pH; }
+                        else if (rot === 270) y = pH;
+                        
+                        pdfPage.drawImage(imgEmbed, {
+                            x, y,
+                            width: isRotated ? pH : pW,
+                            height: isRotated ? pW : pH,
+                            rotate: degrees(rot)
+                        });
+                    }
+                    staticF.dispose();
+                }
+
+                const pdfBytes = await mergedPdf.save();
+                const blob = new Blob([pdfBytes], { type: 'application/pdf' });
+                const link = document.createElement('a');
+                link.href = URL.createObjectURL(blob);
+                link.download = 'edited_merged.pdf';
+                link.click();
+
+            } catch(e) {
+                alert("保存エラー: " + e.message);
+                console.error(e);
+            } finally {
+                setLoading(false);
+            }
+        }
+
+    </script>
+</body>
+</html>
